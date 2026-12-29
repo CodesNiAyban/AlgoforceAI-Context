@@ -1,0 +1,311 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mongodb"
+  url      = env("DATABASE_URL")
+}
+
+/**
+ * ───────────────── existing models (your file) ─────────────────
+ */
+
+model UserProfile {
+  id                 String    @id @default(auto()) @map("_id") @db.ObjectId
+  clerkId            String    @unique
+  username           String?
+  email              String?
+  firstName          String?
+  lastName           String?
+  imageUrl           String?
+  role               String    @default("user") // from Clerk publicMetadata.role
+  firstSeenAt        DateTime?
+  lastSignInAt       DateTime?
+  totalConversations Int       @default(0)
+  totalMessages      Int       @default(0)
+  totalUserMessages  Int       @default(0)
+  totalAssistantMsgs Int       @default(0)
+  totalOrders        Int       @default(0)
+  totalOrdersSuccess Int       @default(0)
+  totalOrdersFailed  Int       @default(0)
+  messagesLast30d    Int       @default(0)
+  ordersLast30d      Int       @default(0)
+  lastConversationAt DateTime?
+  lastMessageAt      DateTime?
+  lastOrderAt        DateTime?
+  lastActiveAt       DateTime?
+  syncedAt           DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  @@index([role, updatedAt])
+  @@index([lastActiveAt])
+  @@map("user_profile")
+}
+
+model Training {
+  id           String       @id @default(auto()) @map("_id") @db.ObjectId
+  type         TrainingType
+  question     String
+  answer       String?
+  contentPlain String?      @default("")
+  userId       String
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  @@index([contentPlain])
+  @@map("training")
+}
+
+model Conversation {
+  id           String   @id @default(auto()) @map("_id") @db.ObjectId
+  title        String?  @default("")
+  model        String   @default("gpt-4.1")
+  systemPrompt String?
+  userId       String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  messages Message[]
+
+  @@map("conversation")
+}
+
+model Message {
+  id             String       @id @default(auto()) @map("_id") @db.ObjectId
+  conversation   Conversation @relation(fields: [conversationId], references: [id])
+  conversationId String       @db.ObjectId
+
+  role    String
+  content String
+
+  timestamp DateTime @default(now())
+
+  @@map("message")
+}
+
+model Tombstone {
+  id         String     @id @default(auto()) @map("_id") @db.ObjectId
+  entityType EntityType
+  entityId   String
+  snapshot   Json
+  deletedAt  DateTime   @default(now())
+
+  @@index([entityType, entityId])
+  @@map("tombstone")
+}
+
+/**
+ * ───────────────────────────────────────────────────────────────
+ * ACCOUNT & PAIRS
+ * ───────────────────────────────────────────────────────────────
+ */
+
+model Account {
+  id     String @id @default(auto()) @map("_id") @db.ObjectId
+  userId String
+
+  binanceName String
+  redisName   String
+  dbName      String
+
+  keyName    String
+  secretName String
+
+  strategy Strategy @default(None)
+
+  balance  Float @default(0) // latest balance
+  leverage Int   @default(1)
+
+  pairs Pairs[]
+
+  tradingOrders TradingOrder[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now())
+
+  @@index([binanceName, userId])
+  @@index([userId])
+  @@map("account")
+}
+
+model Pairs {
+  id        String  @id @default(auto()) @map("_id") @db.ObjectId
+  account   Account @relation(fields: [accountId], references: [id])
+  accountId String  @db.ObjectId
+
+  symbol1  String
+  symbol2  String
+  pairName String
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now())
+
+  @@unique([accountId, pairName])
+  @@map("trading_pair")
+}
+
+model TradingOrder {
+  id        String @id @default(auto()) @map("_id") @db.ObjectId
+  messageId String
+  orderId   String
+
+  userId    String?
+  imageUrl  String?
+  userName  String?
+  userEmail String?
+
+  platform    Platform
+  accountName String
+  strategy    Strategy @default(None)
+
+  pairName String
+  symbols  Json
+
+  mode   OrderMode
+  status OrderStatus @default(Failed)
+
+  posSize    Float?
+  posSummary String?
+  netPnl     String?
+
+  meta      Json?
+  createdAt DateTime @default(now())
+  accountId String   @db.ObjectId
+  Account   Account  @relation(fields: [accountId], references: [id])
+
+  @@map("trading_order")
+}
+
+/**
+ * ───────────────── Enums (existing) ─────────────────
+ */
+
+enum TrainingType {
+  Redis
+  Instruction
+  Image
+  Dashboard
+  Binance
+  None
+}
+
+enum EntityType {
+  Training
+  Conversation
+  Message
+}
+
+enum Strategy {
+  Charm
+  Janus
+  Adem
+  None
+}
+
+enum Platform {
+  Binance_Redis
+  Binance
+  Redis
+}
+
+enum OrderMode {
+  OPEN
+  REDUCE
+  CLOSE
+}
+
+enum OrderStatus {
+  Success
+  Failed
+}
+
+/**
+ * ───────────────────────────────────────────────────────────────
+ * NEW: Logging for system feed + error snapshots
+ * ───────────────────────────────────────────────────────────────
+ */
+
+model SystemFeedEvent {
+  id String @id @default(auto()) @map("_id") @db.ObjectId
+
+  level String
+  text  String
+  role  String @default("watchdog")
+
+  ts     DateTime
+  dayKey String
+
+  // Idempotency signature: sha1(tsMs|level|role|text)
+  sig String @unique
+
+  createdAt DateTime @default(now())
+
+  @@index([dayKey, ts])
+  @@map("system_feed_event")
+}
+
+model ErrorLog {
+  id String @id @default(auto()) @map("_id") @db.ObjectId
+
+  type      String
+  accounts  String[]
+  severity  String
+  category  String
+  ts        DateTime
+  sig       String   @unique
+  meta      Json?
+  createdAt DateTime @default(now())
+
+  @@index([category, ts])
+  @@index([type, ts])
+  @@index([severity, ts]) // speeds severity filters
+  @@index([createdAt]) // cheap “Recorded” sorting
+  @@map("error_log")
+}
+
+/**
+ * ───────────────────────────────────────────────────────────────
+ * NEW: Lifecycle snapshot per (type, account)
+ * ───────────────────────────────────────────────────────────────
+ */
+
+enum WatchdogErrorStatus {
+  Active
+  Resolved
+}
+
+model WatchdogError {
+  id String @id @default(auto()) @map("_id") @db.ObjectId
+
+  // identity
+  type       String
+  typeKey    String // lowercase(trim(type))
+  account    String // "" = global
+  accountKey String // lowercase(trim(account))
+
+  // attributes captured at start, may escalate
+  category String // "aws" | "mismatch" | "other"
+  severity String // "info" | "warn" | "error" | "crit"
+
+  // lifecycle
+  status     WatchdogErrorStatus @default(Active)
+  startedAt  DateTime
+  lastSeenAt DateTime
+  resolvedAt DateTime?
+
+  // telemetry
+  occurrences Int   @default(1)
+  meta        Json?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // One active episode per (typeKey, accountKey)
+  @@unique([typeKey, accountKey, status], map: "uniq_active_type_acct_status")
+  @@index([status, lastSeenAt(sort: Desc)])
+  @@index([startedAt])
+  @@index([resolvedAt])
+  @@map("watchdog_error")
+}
